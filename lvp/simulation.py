@@ -32,8 +32,13 @@ def observe(
     sent: int,
     delivered: int,
     lost: int,
+    pending: int,
     discarded: int,
 ) -> Sample:
+    if min(sent, delivered, lost, pending, discarded) < 0 or (
+        sent != delivered + lost + pending or discarded > delivered
+    ):
+        raise RuntimeError(f"Нарушен баланс сообщений на итерации {iteration}")
     current_mean = fsum(states) / len(states)
     error = max(abs(state - true_mean) for state in states)
     disagreement = max(states) - min(states)
@@ -41,13 +46,13 @@ def observe(
         raise OverflowError("метрики вышли за конечный диапазон float")
     return Sample(
         iteration, states, true_mean, current_mean, error, disagreement,
-        sent, delivered, lost, sent - delivered - lost, discarded,
+        sent, delivered, lost, pending, discarded,
     )
 
 
 async def simulate(config: Config, port: int, password: str) -> list[Sample]:
     true_mean = fsum(config.values) / len(config.values)
-    samples = [observe(0, config.values, true_mean, 0, 0, 0, 0)]
+    samples = [observe(0, config.values, true_mean, 0, 0, 0, 0, 0)]
     agents = [
         XMPPAgent(VotingAgent(node, state, config.alpha), password, port)
         for node, state in enumerate(config.values)
@@ -75,7 +80,8 @@ async def simulate(config: Config, port: int, password: str) -> list[Sample]:
                 delivered += arrived
                 discarded += arrived - used
             samples.append(observe(
-                tick + 1, tuple(states), true_mean, channel.sent, delivered, channel.lost, discarded
+                tick + 1, tuple(states), true_mean, channel.sent, delivered, channel.lost,
+                sum(agent.local.pending_messages for agent in agents), discarded,
             ))
     finally:
         await asyncio.gather(*(agent.close() for agent in agents))

@@ -24,6 +24,10 @@ class VotingAgent:
         default_factory=lambda: defaultdict(list)
     )
 
+    @property
+    def pending_messages(self) -> int:
+        return sum(map(len, self.outbox.values()))
+
     def emit(self, frame: AgentFrame) -> list[tuple[int, Observation]]:
         """Запомнить состояние для новых сообщений и достать готовые к доставке."""
         for emission in frame.emissions:

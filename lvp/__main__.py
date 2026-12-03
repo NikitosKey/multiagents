@@ -44,7 +44,10 @@ def main():
         cases = [("custom", config)]
         directory = args.output or Path("runs/current")
 
-    runs = asyncio.run(execute(cases, args.xmpp_port))
+    try:
+        runs = asyncio.run(execute(cases, args.xmpp_port))
+    except OSError as error:
+        parser.exit(1, f"Ошибка XMPP: {error} (порт {args.xmpp_port})\n")
     write_outputs(directory, runs)
     if args.command == "run":
         print(json.dumps(runs[0].summary(), ensure_ascii=False))

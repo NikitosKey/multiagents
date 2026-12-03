@@ -4,7 +4,7 @@ import asyncio
 import json
 import signal
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager, suppress
+from contextlib import asynccontextmanager
 from math import isfinite
 from tempfile import TemporaryDirectory
 
@@ -61,7 +61,12 @@ class XMPPAgent(Agent):
             finally:
                 self.container.unregister(str(self.jid))
 
+    def check_connection(self) -> None:
+        if self.client.disconnected_event.is_set():
+            raise ConnectionError(f"Прервано XMPP-соединение агента {self.jid}")
+
     async def step(self, frame: AgentFrame) -> tuple[float, int, int]:
+        self.check_connection()
         for recipient, observation in self.local.emit(frame):
             message = Message(
                 to=jid(recipient),
@@ -89,8 +94,18 @@ class XMPPAgent(Agent):
                     raise RuntimeError(f"Неожиданная доставка: {sender}, такт {stamp}")
                 expected.remove((identifier, stamp))
                 observations.append(Observation(identifier, stamp, value))
+        self.check_connection()
         used = self.local.update(frame.neighbors, observations)
         return self.local.state, len(observations), used
+
+
+class LoopbackServer(Server):
+    @staticmethod
+    def raise_exit(*signal_args):
+        if signal_args:
+            return Server.raise_exit(*signal_args)
+        # PyJabber 0.5.0 calls this inside its client bind error handler.
+        raise OSError("Не удалось открыть клиентский порт XMPP")
 
 
 @asynccontextmanager
@@ -101,7 +116,7 @@ async def embedded_server(port: int) -> AsyncIterator[None]:
         for signum in (signal.SIGINT, signal.SIGABRT, signal.SIGTERM)
     }
     with TemporaryDirectory(prefix="lvp-xmpp-") as certs:
-        server = Server(Parameters(
+        server = LoopbackServer(Parameters(
             host=DOMAIN,
             client_port=port,
             server_port=0,
@@ -112,17 +127,20 @@ async def embedded_server(port: int) -> AsyncIterator[None]:
             plugins=[plugin for plugin in Parameters().plugins if plugin != "urn:xmpp:http:upload:0"],
         ))
         task = asyncio.create_task(server.start())
+        ready = asyncio.create_task(server.ready.wait())
         try:
-            async with asyncio.timeout(TIMEOUT):
-                await server.ready.wait()
-            for signum, handler in handlers.items():
-                signal.signal(signum, handler)
-            yield
-        finally:
-            task.cancel()
             try:
-                with suppress(asyncio.CancelledError):
-                    await task
+                await asyncio.wait((task, ready), timeout=TIMEOUT, return_when=asyncio.FIRST_COMPLETED)
+                if task.done():
+                    task.result()
+                    raise RuntimeError("XMPP-сервер остановился до запуска")
+                if not ready.done():
+                    raise TimeoutError("Не удалось дождаться запуска XMPP-сервера")
             finally:
                 for signum, handler in handlers.items():
                     signal.signal(signum, handler)
+            yield
+        finally:
+            ready.cancel()
+            task.cancel()
+            await asyncio.gather(ready, task, return_exceptions=True)

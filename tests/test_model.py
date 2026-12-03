@@ -111,8 +111,8 @@ def test_channel_gaussian_has_configured_scale(config):
 
 
 def test_reports_consensus_separately_from_convergence_to_mean(config):
-    initial = observe(0, config.values, 2.0, 0, 0, 0, 0)
-    same_wrong_value = observe(1, (3.0,) * len(config.values), 2.0, 6, 4, 1, 2)
+    initial = observe(0, config.values, 2.0, 0, 0, 0, 0, 0)
+    same_wrong_value = observe(1, (3.0,) * len(config.values), 2.0, 6, 4, 1, 1, 2)
     row = Run("loss", config, [initial, same_wrong_value]).summary()
     assert row["consensus"] is True
     assert row["average_consensus"] is False
@@ -126,7 +126,7 @@ def test_rejects_overflow_in_local_update_and_report():
     with pytest.raises(OverflowError, match="состояние агента"):
         agent.update((1,), [Observation(1, 0, 1e308)])
     with pytest.raises(OverflowError, match="метрики"):
-        observe(0, (-1e308, 1e308), 0.0, 0, 0, 0, 0)
+        observe(0, (-1e308, 1e308), 0.0, 0, 0, 0, 0, 0)
 
 
 def test_experiment_scenarios_share_values_and_isolate_impairments(config):
@@ -168,3 +168,19 @@ def test_clean_frames_emit_and_expect_each_direction_of_each_edge(config):
             assert frame.emissions == tuple(Emission(peer, tick, 0) for peer in neighbors)
             assert frame.expected == {(peer, tick) for peer in neighbors}
     assert channel.lost == 0
+
+
+def test_message_balance_rejects_an_independently_counted_missing_packet():
+    with pytest.raises(RuntimeError, match="баланс"):
+        observe(1, (0.0,), 0.0, 3, 1, 1, 0, 0)
+
+
+def test_delay_without_loss_can_change_consensus_value():
+    a, b = VotingAgent(0, 0.0, 0.5), VotingAgent(1, 2.0, 0.5)
+    a.update((1,), [Observation(1, 0, 2.0)])
+    b.update((0,), [])
+    assert (a.state, b.state) == (1.0, 2.0)
+
+    a.update((1,), [Observation(1, 1, 2.0)])
+    b.update((0,), [Observation(0, 0, 0.0), Observation(0, 1, 1.0)])
+    assert (a.state, b.state) == (1.5, 1.5)
