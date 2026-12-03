@@ -126,6 +126,9 @@ class Echo(CyclicBehaviour):
         payload = f" {message.body}" if kind == REPORT else ""
         logger.info("%s <- %s %s%s", self.node, sender, kind, payload)
         if kind == EXPLORE:
+            if sender == self.parent:
+                # A duplicate parent probe must never compete with our REPORT.
+                return
             if self.is_root or self.parent is not None:
                 self.send_to(sender, REJECT)
             else:
@@ -136,14 +139,18 @@ class Echo(CyclicBehaviour):
 
         if kind not in (REJECT, REPORT):
             raise RuntimeError(f"unexpected message kind: {kind!r}")
+        if not self.is_root and self.parent is None:
+            raise RuntimeError(f"{self.node} received an answer before exploring")
         if sender not in self.pending:
             return  # A duplicate answer cannot contribute a second time.
-        self.pending.remove(sender)
         if kind == REPORT:
             total, count = json.loads(message.body)
+            if type(total) is not str or type(count) is not int or count < 1:
+                raise ValueError(f"invalid report from {sender}")
             self.total += Fraction(total)
             self.count += count
             self.additions += 2
+        self.pending.remove(sender)
         self.finish_if_ready()
 
     async def on_end(self) -> None:

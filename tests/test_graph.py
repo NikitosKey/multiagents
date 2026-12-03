@@ -7,6 +7,15 @@ from average.graph import Graph
 
 
 class GraphTests(unittest.TestCase):
+    def test_node_identifier_fits_the_run_prefixed_xmpp_address(self):
+        valid = "a" * 990
+        too_long = "a" * 991
+        self.assertEqual(Graph.from_config({
+            "root": valid, "values": {valid: 1}, "edges": [],
+        }).root, valid)
+        with self.assertRaisesRegex(ValueError, "invalid node ID"):
+            Graph.from_config({"root": too_long, "values": {too_long: 1}, "edges": []})
+
     def test_exact_json_decimal(self):
         with TemporaryDirectory() as directory:
             path = Path(directory) / "graph.json"

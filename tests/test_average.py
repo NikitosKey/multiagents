@@ -77,6 +77,20 @@ class XmppAverageTests(unittest.TestCase):
         })
         self.check_average(graph, Fraction(-79, 140))
 
+    def test_missing_report_times_out_and_next_run_succeeds(self):
+        graph = Graph.from_config({
+            "root": "a", "values": {"a": 0, "b": 2}, "edges": [["a", "b"]],
+        })
+        send_to = Echo.send_to
+
+        def drop_report(echo, neighbor, kind, body=""):
+            if kind != REPORT:
+                send_to(echo, neighbor, kind, body)
+
+        with patch.object(Echo, "send_to", drop_report), self.assertRaises(TimeoutError):
+            self.loop.run(calculate(graph, self.port, timeout=1))
+        self.check_average(graph, Fraction(1))
+
     def test_chain(self):
         self.check_shape(["ab", "bc", "cd", "de"])
 
@@ -106,6 +120,21 @@ class XmppAverageTests(unittest.TestCase):
 
 
 class ProtocolTests(unittest.IsolatedAsyncioTestCase):
+    async def test_duplicate_parent_probe_does_not_replace_the_report(self):
+        echo = Echo("middle", Fraction(3), ("root", "leaf"), False, "example")
+        probe = Message(sender=jid("root", "example"), metadata={"kind": EXPLORE})
+        report = Message(sender=jid("leaf", "example"), metadata={"kind": REPORT}, body='["6", 1]')
+        with (
+            patch.object(echo, "receive", AsyncMock(side_effect=[probe, probe, report])),
+            patch.object(echo, "send_to") as send,
+        ):
+            for _ in range(3):
+                await echo.run()
+        self.assertEqual(send.call_args_list, [
+            unittest.mock.call("leaf", EXPLORE),
+            unittest.mock.call("root", REPORT, '["9", 2]'),
+        ])
+
     async def test_reported_agent_rejects_late_probe_and_ignores_duplicate_report(self):
         echo = Echo("self", Fraction(1), ("parent", "child", "cross"), False, "example")
         messages = [

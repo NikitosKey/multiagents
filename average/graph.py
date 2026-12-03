@@ -26,8 +26,14 @@ class Graph:
             raise ValueError("values must be a non-empty object")
 
         values = {}
+        # XMPP allows 1023 octets in a localpart; reserve 33 for the run prefix.
+        max_node_id_length = 990
         for node, value in raw_values.items():
-            if not isinstance(node, str) or re.fullmatch(r"[a-z0-9_-]+", node) is None:
+            if (
+                not isinstance(node, str)
+                or len(node) > max_node_id_length
+                or re.fullmatch(r"[a-z0-9_-]+", node) is None
+            ):
                 raise ValueError(f"invalid node ID {node!r}")
             try:
                 if type(value) not in (int, float, Decimal, str):
